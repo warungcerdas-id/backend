@@ -1,79 +1,91 @@
 # WarungCerdas - Backend REST API
 
-Layanan backend REST API untuk aplikasi kasir dan manajemen stok **WarungCerdas** (Asah 2026 Capstone Project).
+Layanan backend REST API untuk aplikasi kasir (*Point of Sale*) dan manajemen stok berbasis *batch* kedaluwarsa **WarungCerdas**. Dirancang untuk menangani pencatatan transaksi harian warung kelontong dengan toleransi jaringan tidak stabil, pelacakan stok *First-Expired, First-Out* (FEFO), serta integrasi saran kategori berbasis AI.
+
+## Live Deployment & Dokumentasi
+
+- **Production Base URL:** `https://warungcerdas-backend.onrender.com`
+- **Interactive API Playground (Scalar):** [warungcerdas-backend.onrender.com/docs](https://warungcerdas-backend.onrender.com/docs)
+- **Health Check Endpoint:** [warungcerdas-backend.onrender.com/api/v1/health](https://warungcerdas-backend.onrender.com/api/v1/health)
+- **Spesifikasi Kontrak API:** [`docs/api-contract.md`](docs/api-contract.md) | [`docs/openapi.json`](docs/openapi.json)
+
+## Arsitektur & Fitur Utama
+
+- **Idempotent POS Checkout:** Setiap transaksi kasir mewajibkan `idempotency_key` dan *row-level locking* (`FOR UPDATE`) di PostgreSQL untuk mencegah pencatatan transaksi ganda akibat koneksi terputus atau klik berulang.
+- **FEFO Batch & Expiration Tracking:** Pengurangan stok saat penjualan otomatis memprioritaskan *batch* barang aktif dengan tanggal kedaluwarsa terdekat (zona waktu `Asia/Jakarta`), dilengkapi alur konfirmasi `409 Conflict` saat stok tercatat minus.
+- **Graceful AI Fallback:** Integrasi prediksi kategori dan satuan produk (`POST /api/v1/products/suggest-meta`) dibatasi *timeout* ketat 5 detik (`AbortSignal`). Jika layanan ML belum siap atau lambat, API otomatis beralih ke mode manual (`HTTP 200` dengan `fallback: true`) tanpa memblokir alur kasir.
+- **Cold-Start Guard & Connection Pooling:** Menggunakan PostgreSQL *connection pooling* (Neon) serta *timeout middleware* terpusat (`14s`) agar respons kegagalan tetap terstruktur sebelum batas waktu *client* habis.
+- **Audit Trail & Data Export:** Pencatatan otomatis seluruh riwayat mutasi stok (`IN`, `SALE`, `CORRECTION`, `SEPARATE`, `RETURN`) serta ekspor langsung dataset ke format `JSON` dan `CSV` untuk kebutuhan analisis data.
 
 ## Tech Stack
 
 - **Runtime & Framework:** Node.js, Express.js
-- **Database:** PostgreSQL (`pg`)
-- **Validasi & Autentikasi:** Joi, JSON Web Token (`jsonwebtoken`), `bcryptjs`
-
-## Dokumentasi Kontrak API
-
-Spesifikasi lengkap seluruh *endpoint*, skema *request/response*, kode error, daftar enum (14 kategori dan 13 satuan), serta aturan penanganan *timeout / cold start* tersedia pada berkas [`docs/api-contract.md`](docs/api-contract.md).
+- **Database:** PostgreSQL (`pg` connection pool, hosted on Neon)
+- **Validation & Security:** Joi, JSON Web Token (`jsonwebtoken`), `bcryptjs`, CORS
+- **API Documentation:** OpenAPI 3.1, Scalar API Reference
+- **Deployment:** Render
 
 ## Struktur Direktori
 
 ```text
 backend/
 ├── db/
-│   ├── schema.sql          # Skema tabel PostgreSQL dan index
-│   └── seed.js             # Migrasi skema & data awal (akun + produk contoh)
+│   ├── schema.sql          # Skema tabel relasional PostgreSQL dan index
+│   └── seed.js             # Migrasi skema & data awal
 ├── docs/
-│   └── api-contract.md     # Kontrak API v1.0
+│   ├── api-contract.md     # Kontrak API v1.0 dan aturan penanganan error
+│   └── openapi.json        # Spesifikasi OpenAPI 3.1 untuk Scalar UI
 ├── src/
 │   ├── config/
-│   │   ├── constants.js    # Enum kategori, satuan, dan tipe mutasi stok
+│   │   ├── constants.js    # Enum 14 kategori, 13 satuan, dan tipe mutasi stok
 │   │   └── db.js           # Konfigurasi PostgreSQL connection pool
-│   ├── controllers/        # Logika bisnis (auth, products, batches, transactions, recap)
-│   ├── middlewares/        # Autentikasi JWT, validasi Joi, dan timeout/error handler
+│   ├── controllers/        # Handler bisnis (auth, products, batches, transactions, recap)
+│   ├── middlewares/        # Autentikasi JWT, validasi skema Joi, dan timeout/error handler
 │   ├── routes/             # Definisi rute API /api/v1
-│   ├── utils/              # Helper perhitungan status kedaluwarsa (EXP)
-│   └── index.js            # Entry point server Express
+│   ├── utils/              # Kalkulasi selisih hari dan status kedaluwarsa (EXP)
+│   └── index.js            # Entry point server Express & dokumentasi Scalar
 ├── .env.example
 ├── .gitignore
 ├── package.json
 └── README.md
 ```
 
-## Konfigurasi Environment
-
-Buat berkas `.env` di direktori utama dengan variabel berikut:
-
-```env
-PORT=5000
-NODE_ENV=development
-DATABASE_URL="postgresql://user:password@host:5432/warungcerdas"
-JWT_SECRET="ganti_dengan_secret_key"
-AI_SERVICE_URL="http://localhost:8000"
-AI_API_KEY="ganti_dengan_api_key_ai"
-```
-
 ## Menjalankan Secara Lokal
 
-1. Instal seluruh dependensi:
+1. **Instal dependensi:**
    ```bash
    pnpm install
    ```
 
-2. Buat tabel database dan isi data awal (*seed*):
+2. **Konfigurasi environment:**
+   Salin `.env.example` menjadi `.env` dan sesuaikan kredensial database PostgreSQL:
+   ```env
+   PORT=5000
+   NODE_ENV=development
+   DATABASE_URL="postgresql://user:password@host:5432/warungcerdas?sslmode=require"
+   JWT_SECRET="ganti_dengan_secret_key"
+   AI_SERVICE_URL="http://localhost:8000"
+   AI_API_KEY="ganti_dengan_api_key_ai"
+   ```
+
+3. **Inisialisasi database & data awal:**
    ```bash
    node db/seed.js
    ```
 
-3. Jalankan server dalam mode pengembangan:
+4. **Jalankan server:**
    ```bash
+   # Mode pengembangan
    pnpm dev
-   ```
 
-4. Untuk menjalankan dalam mode produksi:
-   ```bash
+   # Mode produksi
    pnpm start
    ```
+   Dokumentasi interaktif lokal dapat diakses di `http://localhost:5000/docs`.
 
 ## Akun Uji Default
 
-Setelah menjalankan `node db/seed.js`, gunakan kredensial berikut pada `POST /api/v1/auth/login`:
+Gunakan kredensial berikut pada `POST /api/v1/auth/login` (atau langsung melalui halaman `/docs`):
 
 - **Username:** `pakdede`
 - **Password:** `password123`
