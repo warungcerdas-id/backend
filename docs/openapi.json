@@ -1,0 +1,438 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "WarungCerdas REST API",
+    "version": "1.0.0",
+    "description": "Dokumentasi interaktif Backend REST API WarungCerdas (Asah 2026 Capstone Project).\n\n**Akun Uji Default:**\n- Username: `pakdede`\n- Password: `password123`\n\n**Cara Uji Endpoint Terproteksi:**\n1. Jalankan `POST /api/v1/auth/login` dan salin `data.token`.\n2. Tempel token tersebut pada bagian **Authentication (Bearer Token)** di atas, lalu klik **Send** pada endpoint mana pun."
+  },
+  "servers": [
+    {
+      "url": "https://warungcerdas-backend.onrender.com",
+      "description": "Production Server (Render)"
+    },
+    {
+      "url": "http://localhost:5000",
+      "description": "Local Development"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    { "name": "System", "description": "Cek status dan kesiapan server" },
+    { "name": "Auth", "description": "Autentikasi dan validasi sesi pemilik warung" },
+    { "name": "Products", "description": "Katalog barang dan saran kategori/satuan berbasis AI" },
+    { "name": "Batches", "description": "Pencatatan barang masuk dan pemantauan tanggal kedaluwarsa (EXP)" },
+    { "name": "Transactions", "description": "Kasir cepat dengan idempotency dan konfirmasi stok minus" },
+    { "name": "Recap", "description": "Ringkasan penjualan, log audit mutasi stok, dan ekspor dataset" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ProductCategory": {
+        "type": "string",
+        "enum": [
+          "Beras & Biji-bijian",
+          "Minyak, Gula & Tepung",
+          "Telur & Produk Segar",
+          "Mie & Makanan Instan",
+          "Bumbu Dapur & Penyedap",
+          "Minuman Kemasan & Botol",
+          "Kopi, Teh & Seduhan",
+          "Makanan Ringan & Biskuit",
+          "Roti & Kue Kemasan",
+          "Sabun, Sampo & Perawatan Diri",
+          "Detergen & Kebersihan Rumah",
+          "Kebutuhan Bayi & Kesehatan",
+          "Rokok & Korek Api",
+          "Gas, Galon & Perlengkapan Umum"
+        ]
+      },
+      "ProductUnit": {
+        "type": "string",
+        "enum": [
+          "pcs",
+          "pak",
+          "renteng",
+          "dus",
+          "bal",
+          "karung",
+          "botol",
+          "kaleng",
+          "kg",
+          "gram",
+          "liter",
+          "tabung",
+          "galon"
+        ]
+      },
+      "MutationType": {
+        "type": "string",
+        "enum": ["IN", "SALE", "CORRECTION", "SEPARATE", "RETURN"]
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": ["System"],
+        "summary": "Health Check & Wake-Up Ping",
+        "description": "Digunakan Frontend saat aplikasi dibuka untuk membangunkan instance Render dari cold start.",
+        "security": [],
+        "responses": {
+          "200": { "description": "Server aktif" },
+          "504": { "description": "Server timeout (cold start 15 menit)" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Login Pemilik Warung",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["username", "password"],
+                "properties": {
+                  "username": { "type": "string", "example": "pakdede" },
+                  "password": { "type": "string", "example": "password123" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Login berhasil, mengembalikan JWT token" },
+          "401": { "description": "Username atau password salah" }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Cek Profil & Validasi Token Aktif",
+        "responses": {
+          "200": { "description": "Sesi valid" },
+          "401": { "description": "Token tidak valid atau kedaluwarsa" }
+        }
+      }
+    },
+    "/api/v1/products/suggest-meta": {
+      "post": {
+        "tags": ["Products"],
+        "summary": "Saran Kategori & Satuan Otomatis (AI + Fallback)",
+        "description": "Memanggil layanan AI dengan batas tunggu 5 detik. Jika layanan AI belum aktif atau timeout, backend tetap mengembalikan HTTP 200 dengan `fallback: true`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "example": "Gula Pasir Gulaku 1kg" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Hasil prediksi AI atau respons fallback manual" }
+        }
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "tags": ["Products"],
+        "summary": "Daftar Produk & Status EXP Terdekat",
+        "parameters": [
+          { "name": "search", "in": "query", "schema": { "type": "string" }, "description": "Kata kunci nama produk" },
+          { "name": "category", "in": "query", "schema": { "$ref": "#/components/schemas/ProductCategory" } },
+          { "name": "is_favorite", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "low_stock", "in": "query", "schema": { "type": "boolean" } }
+        ],
+        "responses": {
+          "200": { "description": "Daftar produk berhasil dimuat" }
+        }
+      },
+      "post": {
+        "tags": ["Products"],
+        "summary": "Tambah Produk Baru",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "category", "unit", "sell_price"],
+                "properties": {
+                  "name": { "type": "string", "example": "Gula Pasir Gulaku 1kg" },
+                  "category": { "$ref": "#/components/schemas/ProductCategory", "example": "Minyak, Gula & Tepung" },
+                  "unit": { "$ref": "#/components/schemas/ProductUnit", "example": "pcs" },
+                  "sell_price": { "type": "number", "example": 17500 },
+                  "min_stock": { "type": "number", "example": 5 },
+                  "is_favorite": { "type": "boolean", "example": true },
+                  "ai_log_id": { "type": ["integer", "null"], "example": null }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Produk berhasil ditambahkan" },
+          "400": { "description": "Validasi gagal" }
+        }
+      }
+    },
+    "/api/v1/products/{id}": {
+      "get": {
+        "tags": ["Products"],
+        "summary": "Detail Produk & Daftar Batch Aktif",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "example": 1 } }
+        ],
+        "responses": {
+          "200": { "description": "Detail produk ditemukan" },
+          "404": { "description": "Produk tidak ditemukan" }
+        }
+      },
+      "patch": {
+        "tags": ["Products"],
+        "summary": "Ubah Data Produk / Sematkan Favorit",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "example": 1 } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "category": { "$ref": "#/components/schemas/ProductCategory" },
+                  "unit": { "$ref": "#/components/schemas/ProductUnit" },
+                  "sell_price": { "type": "number", "example": 29000 },
+                  "min_stock": { "type": "number" },
+                  "is_favorite": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Detail produk diperbarui" },
+          "404": { "description": "Produk tidak ditemukan" }
+        }
+      },
+      "delete": {
+        "tags": ["Products"],
+        "summary": "Hapus Produk (Soft Delete)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Produk dinonaktifkan dari katalog" },
+          "404": { "description": "Produk tidak ditemukan" }
+        }
+      }
+    },
+    "/api/v1/batches": {
+      "post": {
+        "tags": ["Batches"],
+        "summary": "Catat Barang Masuk (Batch Baru)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["product_id", "quantity"],
+                "properties": {
+                  "product_id": { "type": "integer", "example": 1 },
+                  "quantity": { "type": "number", "example": 10 },
+                  "buy_price": { "type": "number", "example": 25000 },
+                  "expired_date": { "type": ["string", "null"], "example": "2027-01-15" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Barang masuk dicatat dan stok bertambah" },
+          "404": { "description": "Produk tidak ditemukan" }
+        }
+      },
+      "get": {
+        "tags": ["Batches"],
+        "summary": "Daftar Batch & Pemantauan Kedaluwarsa (EXP)",
+        "parameters": [
+          { "name": "exp_status", "in": "query", "schema": { "type": "string", "enum": ["safe", "near_exp", "expired", "unrecorded"] } },
+          { "name": "exp_days", "in": "query", "schema": { "type": "integer", "default": 30 } },
+          { "name": "product_id", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Daftar batch berhasil dimuat" }
+        }
+      }
+    },
+    "/api/v1/batches/{id}/dispose": {
+      "patch": {
+        "tags": ["Batches"],
+        "summary": "Tindakan Pisah atau Retur Barang Kedaluwarsa",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "example": 5 } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["action", "quantity"],
+                "properties": {
+                  "action": { "type": "string", "enum": ["SEPARATE", "RETURN"], "example": "SEPARATE" },
+                  "quantity": { "type": "number", "example": 1 },
+                  "notes": { "type": "string", "example": "Dipisahkan dari rak pajang" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Tindakan pisah/retur dicatat" },
+          "400": { "description": "Jumlah melebihi sisa stok batch" },
+          "404": { "description": "Batch tidak ditemukan" }
+        }
+      }
+    },
+    "/api/v1/transactions": {
+      "post": {
+        "tags": ["Transactions"],
+        "summary": "Simpan Transaksi Kasir (Idempotent)",
+        "description": "Menyimpan penjualan kasir. Jika `quantity` melebihi stok tercatat dan `allow_negative_stock` bernilai `false`, mengembalikan `409 Conflict` untuk dialog konfirmasi di Frontend.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["idempotency_key", "items"],
+                "properties": {
+                  "idempotency_key": { "type": "string", "example": "550e8400-e29b-41d4-a716-446655440099" },
+                  "allow_negative_stock": { "type": "boolean", "example": false },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["product_id", "quantity"],
+                      "properties": {
+                        "product_id": { "type": "integer", "example": 1 },
+                        "quantity": { "type": "number", "example": 1 }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Transaksi baru berhasil disimpan" },
+          "200": { "description": "Transaksi sudah tercatat sebelumnya (idempotent replay)" },
+          "409": { "description": "Stok tercatat tidak mencukupi (INSUFFICIENT_STOCK)" }
+        }
+      },
+      "get": {
+        "tags": ["Transactions"],
+        "summary": "Riwayat Transaksi Penjualan",
+        "parameters": [
+          { "name": "date_from", "in": "query", "schema": { "type": "string", "example": "2026-12-01" } },
+          { "name": "date_to", "in": "query", "schema": { "type": "string", "example": "2026-12-31" } }
+        ],
+        "responses": {
+          "200": { "description": "Riwayat transaksi dimuat" }
+        }
+      }
+    },
+    "/api/v1/transactions/{id}": {
+      "get": {
+        "tags": ["Transactions"],
+        "summary": "Detail Struk Transaksi",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "example": 1 } }
+        ],
+        "responses": {
+          "200": { "description": "Detail transaksi ditemukan" },
+          "404": { "description": "Transaksi tidak ditemukan" }
+        }
+      }
+    },
+    "/api/v1/recap/summary": {
+      "get": {
+        "tags": ["Recap"],
+        "summary": "Ringkasan Omzet, Peringatan Stok/EXP & Produk Terlaris",
+        "parameters": [
+          { "name": "date_from", "in": "query", "schema": { "type": "string" } },
+          { "name": "date_to", "in": "query", "schema": { "type": "string" } },
+          { "name": "exp_days", "in": "query", "schema": { "type": "integer", "default": 30 } }
+        ],
+        "responses": {
+          "200": { "description": "Ringkasan rekap dimuat" }
+        }
+      }
+    },
+    "/api/v1/recap/mutations": {
+      "get": {
+        "tags": ["Recap"],
+        "summary": "Log Audit Mutasi Stok",
+        "parameters": [
+          { "name": "product_id", "in": "query", "schema": { "type": "integer" } },
+          { "name": "type", "in": "query", "schema": { "$ref": "#/components/schemas/MutationType" } },
+          { "name": "date_from", "in": "query", "schema": { "type": "string" } },
+          { "name": "date_to", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Log mutasi stok dimuat" }
+        }
+      }
+    },
+    "/api/v1/recap/export": {
+      "get": {
+        "tags": ["Recap"],
+        "summary": "Ekspor Dataset (JSON / CSV) untuk Analisis DS",
+        "parameters": [
+          {
+            "name": "dataset",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["transactions", "products", "batches", "mutations"],
+              "default": "transactions"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["json", "csv"], "default": "json" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Dataset berhasil diekspor" }
+        }
+      }
+    }
+  }
+}
