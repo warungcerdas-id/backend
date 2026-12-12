@@ -147,6 +147,7 @@ export async function createTransaction(
       `SELECT id, name, unit, sell_price, stock
        FROM products
        WHERE id = ANY($1::int[]) AND is_active = TRUE
+       ORDER BY id
        FOR UPDATE`,
       [productIds]
     );
