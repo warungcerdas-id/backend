@@ -1,8 +1,49 @@
+import type { Request, Response, NextFunction } from 'express';
 import { query } from '../config/db.js';
-import { PRODUCT_CATEGORIES, PRODUCT_UNITS } from '../config/constants.js';
+import {
+  PRODUCT_CATEGORIES,
+  PRODUCT_UNITS,
+  type ProductCategory,
+  type ProductUnit,
+} from '../config/constants.js';
 import { calculateExpInfo } from '../utils/expHelper.js';
+import type { ProductRow } from '../types/index.js';
 
-function formatProductRow(row) {
+interface AiPredictResponse {
+  category?: string;
+  unit?: string;
+  confidence?: number;
+  is_confident?: boolean;
+}
+
+interface ProductListQuery {
+  search?: string;
+  category?: ProductCategory;
+  is_favorite?: boolean;
+  low_stock?: boolean;
+}
+
+interface CreateProductBody {
+  name: string;
+  category: ProductCategory;
+  unit: ProductUnit;
+  sell_price: number;
+  min_stock: number;
+  is_favorite: boolean;
+  ai_log_id?: number | null;
+}
+
+type UpdateProductBody = Partial<Omit<CreateProductBody, 'ai_log_id'>>;
+
+interface ProductBatchDetailRow {
+  id: number;
+  remaining_qty: string | number;
+  buy_price: string | number;
+  expired_date: string | null;
+  status: string;
+}
+
+function formatProductRow(row: ProductRow) {
   const nearestExpDate = row.nearest_exp_date || null;
   const { exp_status } = calculateExpInfo(nearestExpDate, 30);
 
@@ -20,13 +61,17 @@ function formatProductRow(row) {
   };
 }
 
-export async function suggestProductMeta(req, res, next) {
+export async function suggestProductMeta(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { name } = req.body;
+    const { name } = req.body as { name: string };
     const aiServiceUrl = process.env.AI_SERVICE_URL;
 
-    let suggestedCategory = null;
-    let suggestedUnit = null;
+    let suggestedCategory: ProductCategory | null = null;
+    let suggestedUnit: ProductUnit | null = null;
     let confidence = 0;
     let isFallback = true;
 
@@ -43,13 +88,17 @@ export async function suggestProductMeta(req, res, next) {
         });
 
         if (response.ok) {
-          const result = await response.json();
-          const validCategory = PRODUCT_CATEGORIES.includes(result.category);
-          const validUnit = PRODUCT_UNITS.includes(result.unit);
+          const result = (await response.json()) as AiPredictResponse;
+          const validCategory =
+            typeof result.category === 'string' &&
+            (PRODUCT_CATEGORIES as readonly string[]).includes(result.category);
+          const validUnit =
+            typeof result.unit === 'string' &&
+            (PRODUCT_UNITS as readonly string[]).includes(result.unit);
 
           if (result.is_confident && validCategory && validUnit) {
-            suggestedCategory = result.category;
-            suggestedUnit = result.unit;
+            suggestedCategory = result.category as ProductCategory;
+            suggestedUnit = result.unit as ProductUnit;
             confidence = Number(result.confidence || 0);
             isFallback = false;
           } else {
@@ -61,7 +110,7 @@ export async function suggestProductMeta(req, res, next) {
       }
     }
 
-    const { rows } = await query(
+    const { rows } = await query<{ id: number }>(
       `INSERT INTO ai_logs (input_name, suggested_category, suggested_unit, confidence, is_fallback)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING id`,
@@ -101,12 +150,17 @@ export async function suggestProductMeta(req, res, next) {
   }
 }
 
-export async function getProducts(req, res, next) {
+export async function getProducts(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { search, category, is_favorite, low_stock } = req.query;
+    const { search, category, is_favorite, low_stock } =
+      req.query as unknown as ProductListQuery;
 
     const conditions = ['p.is_active = TRUE'];
-    const params = [];
+    const params: unknown[] = [];
 
     if (search) {
       params.push(`%${search}%`);
@@ -150,7 +204,7 @@ export async function getProducts(req, res, next) {
       ORDER BY p.is_favorite DESC, p.name ASC
     `;
 
-    const { rows } = await query(sql, params);
+    const { rows } = await query<ProductRow>(sql, params);
 
     return res.status(200).json({
       success: true,
@@ -162,11 +216,15 @@ export async function getProducts(req, res, next) {
   }
 }
 
-export async function getProductById(req, res, next) {
+export async function getProductById(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
     const { id } = req.params;
 
-    const { rows } = await query(
+    const { rows } = await query<Omit<ProductRow, 'nearest_exp_date'>>(
       `SELECT id, name, category, unit, sell_price, stock, min_stock, is_favorite
        FROM products
        WHERE id = $1 AND is_active = TRUE
@@ -183,7 +241,7 @@ export async function getProductById(req, res, next) {
       });
     }
 
-    const { rows: batchRows } = await query(
+    const { rows: batchRows } = await query<ProductBatchDetailRow>(
       `SELECT
          id,
          remaining_qty,
@@ -228,12 +286,23 @@ export async function getProductById(req, res, next) {
   }
 }
 
-export async function createProduct(req, res, next) {
+export async function createProduct(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { name, category, unit, sell_price, min_stock, is_favorite, ai_log_id } =
-      req.body;
+    const {
+      name,
+      category,
+      unit,
+      sell_price,
+      min_stock,
+      is_favorite,
+      ai_log_id,
+    } = req.body as CreateProductBody;
 
-    const { rows } = await query(
+    const { rows } = await query<Omit<ProductRow, 'nearest_exp_date'>>(
       `INSERT INTO products (name, category, unit, sell_price, min_stock, is_favorite)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, name, category, unit, sell_price, stock, min_stock, is_favorite`,
@@ -259,13 +328,17 @@ export async function createProduct(req, res, next) {
   }
 }
 
-export async function updateProduct(req, res, next) {
+export async function updateProduct(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
     const { id } = req.params;
-    const updates = req.body;
+    const updates = req.body as UpdateProductBody;
 
-    const fields = [];
-    const values = [];
+    const fields: string[] = [];
+    const values: unknown[] = [];
 
     for (const [key, value] of Object.entries(updates)) {
       values.push(value);
@@ -273,7 +346,7 @@ export async function updateProduct(req, res, next) {
     }
 
     values.push(id);
-    const { rows } = await query(
+    const { rows } = await query<ProductRow>(
       `UPDATE products
        SET ${fields.join(', ')}, updated_at = NOW()
        WHERE id = $${values.length} AND is_active = TRUE
@@ -308,11 +381,15 @@ export async function updateProduct(req, res, next) {
   }
 }
 
-export async function deleteProduct(req, res, next) {
+export async function deleteProduct(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
     const { id } = req.params;
 
-    const { rows } = await query(
+    const { rows } = await query<{ id: number }>(
       `UPDATE products
        SET is_active = FALSE, updated_at = NOW()
        WHERE id = $1 AND is_active = TRUE

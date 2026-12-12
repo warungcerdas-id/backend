@@ -1,10 +1,50 @@
+import type { Request, Response, NextFunction } from 'express';
 import { query } from '../config/db.js';
 import { calculateExpInfo } from '../utils/expHelper.js';
+import type { MutationType } from '../config/constants.js';
 
-function convertToCsv(rows) {
+interface SummaryQuery {
+  date_from?: string;
+  date_to?: string;
+  exp_days?: number;
+}
+
+interface MutationsQuery {
+  product_id?: number;
+  type?: MutationType;
+  date_from?: string;
+  date_to?: string;
+}
+
+interface ExportQuery {
+  dataset?: 'transactions' | 'products' | 'batches' | 'mutations';
+  format?: 'json' | 'csv';
+}
+
+interface TopProductRow {
+  product_id: number;
+  product_name: string;
+  unit: string;
+  total_qty_sold: string | number;
+  total_revenue: string | number;
+}
+
+interface MutationRow {
+  id: number;
+  product_id: number;
+  product_name: string;
+  unit: string;
+  type: MutationType;
+  qty_change: string | number;
+  stock_after: string | number;
+  reference_note: string | null;
+  created_at: Date | string;
+}
+
+function convertToCsv(rows: Record<string, unknown>[]): string {
   if (!rows || rows.length === 0) return '';
   const headers = Object.keys(rows[0]);
-  const escapeCell = (val) => {
+  const escapeCell = (val: unknown): string => {
     if (val === null || val === undefined) return '';
     const str = val instanceof Date ? val.toISOString() : String(val);
     if (str.includes(',') || str.includes('"') || str.includes('\n')) {
@@ -20,12 +60,20 @@ function convertToCsv(rows) {
   return lines.join('\n');
 }
 
-export async function getRecapSummary(req, res, next) {
+export async function getRecapSummary(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { date_from, date_to, exp_days = 30 } = req.query;
+    const {
+      date_from,
+      date_to,
+      exp_days = 30,
+    } = req.query as unknown as SummaryQuery;
 
-    const txConditions = [];
-    const txParams = [];
+    const txConditions: string[] = [];
+    const txParams: unknown[] = [];
 
     if (date_from) {
       txParams.push(date_from);
@@ -45,7 +93,10 @@ export async function getRecapSummary(req, res, next) {
       txConditions.length > 0 ? `WHERE ${txConditions.join(' AND ')}` : '';
 
     // 1. Ringkasan transaksi penjualan
-    const { rows: salesRows } = await query(
+    const { rows: salesRows } = await query<{
+      total_revenue: string | number;
+      total_transactions: number;
+    }>(
       `SELECT
          COALESCE(SUM(t.total_amount), 0) AS total_revenue,
          COUNT(t.id)::int AS total_transactions
@@ -54,7 +105,9 @@ export async function getRecapSummary(req, res, next) {
       txParams
     );
 
-    const { rows: itemsSoldRows } = await query(
+    const { rows: itemsSoldRows } = await query<{
+      total_items_sold: string | number;
+    }>(
       `SELECT COALESCE(SUM(ti.quantity), 0) AS total_items_sold
        FROM transaction_items ti
        JOIN transactions t ON t.id = ti.transaction_id
@@ -63,13 +116,15 @@ export async function getRecapSummary(req, res, next) {
     );
 
     // 2. Peringatan stok menipis & status EXP batch aktif
-    const { rows: lowStockRows } = await query(
+    const { rows: lowStockRows } = await query<{ count: number }>(
       `SELECT COUNT(*)::int AS count
        FROM products
        WHERE is_active = TRUE AND stock <= min_stock`
     );
 
-    const { rows: activeBatches } = await query(
+    const { rows: activeBatches } = await query<{
+      expired_date: string | null;
+    }>(
       `SELECT TO_CHAR(b.expired_date, 'YYYY-MM-DD') AS expired_date
        FROM product_batches b
        JOIN products p ON p.id = b.product_id
@@ -82,13 +137,16 @@ export async function getRecapSummary(req, res, next) {
     let nearExpCount = 0;
     let expiredCount = 0;
     for (const batch of activeBatches) {
-      const { exp_status } = calculateExpInfo(batch.expired_date, Number(exp_days));
+      const { exp_status } = calculateExpInfo(
+        batch.expired_date,
+        Number(exp_days)
+      );
       if (exp_status === 'near_exp') nearExpCount += 1;
       if (exp_status === 'expired') expiredCount += 1;
     }
 
     // 3. Top 5 produk terlaris
-    const { rows: topProductRows } = await query(
+    const { rows: topProductRows } = await query<TopProductRow>(
       `SELECT
          ti.product_id,
          MAX(ti.product_name) AS product_name,
@@ -132,12 +190,17 @@ export async function getRecapSummary(req, res, next) {
   }
 }
 
-export async function getRecapMutations(req, res, next) {
+export async function getRecapMutations(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { product_id, type, date_from, date_to } = req.query;
+    const { product_id, type, date_from, date_to } =
+      req.query as unknown as MutationsQuery;
 
-    const conditions = [];
-    const params = [];
+    const conditions: string[] = [];
+    const params: unknown[] = [];
 
     if (product_id) {
       params.push(product_id);
@@ -166,7 +229,7 @@ export async function getRecapMutations(req, res, next) {
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const { rows } = await query(
+    const { rows } = await query<MutationRow>(
       `SELECT
          sm.id,
          sm.product_id,
@@ -209,9 +272,14 @@ export async function getRecapMutations(req, res, next) {
   }
 }
 
-export async function exportRecapData(req, res, next) {
+export async function exportRecapData(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { dataset = 'transactions', format = 'json' } = req.query;
+    const { dataset = 'transactions', format = 'json' } =
+      req.query as unknown as ExportQuery;
 
     let sql = '';
     if (dataset === 'transactions') {
@@ -271,7 +339,7 @@ export async function exportRecapData(req, res, next) {
       `;
     }
 
-    const { rows } = await query(sql);
+    const { rows } = await query<Record<string, unknown>>(sql);
 
     if (format === 'csv') {
       const csvString = convertToCsv(rows);

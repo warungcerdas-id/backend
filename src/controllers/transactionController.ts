@@ -1,7 +1,70 @@
+import type { Request, Response, NextFunction } from 'express';
+import type { QueryResult, QueryResultRow } from 'pg';
 import { pool, query } from '../config/db.js';
+import type { BatchStatus } from '../types/index.js';
 
-async function buildTransactionResponse(dbClient, txRow) {
-  const { rows: itemRows } = await dbClient.query(
+interface QueryableClient {
+  query: <T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    params?: unknown[]
+  ) => Promise<QueryResult<T>>;
+}
+
+interface TransactionHeaderRow {
+  id: number;
+  invoice_code: string;
+  total_amount: string | number;
+  has_stock_correction: boolean;
+  created_at: Date | string;
+}
+
+interface TransactionItemRow {
+  product_id: number;
+  product_name: string;
+  unit: string;
+  quantity: string | number;
+  unit_price: string | number;
+  subtotal: string | number;
+}
+
+interface CreateTransactionBody {
+  idempotency_key: string;
+  allow_negative_stock: boolean;
+  items: Array<{
+    product_id: number;
+    quantity: number;
+  }>;
+}
+
+interface LockedProductRow {
+  id: number;
+  name: string;
+  unit: string;
+  sell_price: string | number;
+  stock: string | number;
+}
+
+interface InsufficientItem {
+  product_id: number;
+  product_name: string;
+  recorded_stock: number;
+  requested_qty: number;
+}
+
+interface TransactionListQuery {
+  date_from?: string;
+  date_to?: string;
+}
+
+interface TransactionSummaryRow extends TransactionHeaderRow {
+  item_count: number;
+}
+
+async function buildTransactionResponse(
+  dbClient: QueryableClient,
+  txRow: TransactionHeaderRow
+) {
+  const { rows: itemRows } = await dbClient.query<TransactionItemRow>(
     `SELECT
        product_id,
        product_name,
@@ -35,12 +98,17 @@ async function buildTransactionResponse(dbClient, txRow) {
   };
 }
 
-export async function createTransaction(req, res, next) {
-  const { idempotency_key, allow_negative_stock, items } = req.body;
+export async function createTransaction(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  const { idempotency_key, allow_negative_stock, items } =
+    req.body as CreateTransactionBody;
 
   // 1. Cek idempotency_key terlebih dahulu (pencegahan double submit / retry timeout)
   try {
-    const { rows: existingTx } = await query(
+    const { rows: existingTx } = await query<TransactionHeaderRow>(
       `SELECT id, invoice_code, total_amount, has_stock_correction, created_at
        FROM transactions
        WHERE idempotency_key = $1
@@ -61,7 +129,7 @@ export async function createTransaction(req, res, next) {
   }
 
   // Gabungkan item jika product_id yang sama dikirim lebih dari sekali dalam satu keranjang
-  const mergedMap = new Map();
+  const mergedMap = new Map<number, number>();
   for (const item of items) {
     const current = mergedMap.get(item.product_id) || 0;
     mergedMap.set(item.product_id, current + Number(item.quantity));
@@ -75,7 +143,7 @@ export async function createTransaction(req, res, next) {
     await client.query('BEGIN');
 
     const productIds = normalizedItems.map((i) => i.product_id);
-    const { rows: productRows } = await client.query(
+    const { rows: productRows } = await client.query<LockedProductRow>(
       `SELECT id, name, unit, sell_price, stock
        FROM products
        WHERE id = ANY($1::int[]) AND is_active = TRUE
@@ -88,17 +156,18 @@ export async function createTransaction(req, res, next) {
       return res.status(404).json({
         success: false,
         error_code: 'NOT_FOUND',
-        message: 'Salah satu produk dalam keranjang tidak ditemukan atau sudah dinonaktifkan',
+        message:
+          'Salah satu produk dalam keranjang tidak ditemukan atau sudah dinonaktifkan',
       });
     }
 
     const productMap = new Map(productRows.map((p) => [p.id, p]));
-    const insufficientItems = [];
+    const insufficientItems: InsufficientItem[] = [];
     let hasStockCorrection = false;
     let totalAmount = 0;
 
     for (const item of normalizedItems) {
-      const product = productMap.get(item.product_id);
+      const product = productMap.get(item.product_id)!;
       const recordedStock = Number(product.stock);
 
       if (item.quantity > recordedStock) {
@@ -135,24 +204,28 @@ export async function createTransaction(req, res, next) {
       .replace(/-/g, '');
 
     const tempInvoice = `TMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const { rows: txRows } = await client.query(
+    const { rows: txRows } = await client.query<Omit<TransactionHeaderRow, 'invoice_code'>>(
       `INSERT INTO transactions (invoice_code, idempotency_key, total_amount, has_stock_correction)
        VALUES ($1, $2, $3, $4)
        RETURNING id, total_amount, has_stock_correction, created_at`,
       [tempInvoice, idempotency_key, totalAmount, hasStockCorrection]
     );
 
-    const tx = txRows[0];
-    const invoiceCode = `TRX-${wibDateCompact}-${String(tx.id).padStart(3, '0')}`;
+    const insertedTx = txRows[0];
+    const invoiceCode = `TRX-${wibDateCompact}-${String(insertedTx.id).padStart(3, '0')}`;
     await client.query(
       'UPDATE transactions SET invoice_code = $1 WHERE id = $2',
-      [invoiceCode, tx.id]
+      [invoiceCode, insertedTx.id]
     );
-    tx.invoice_code = invoiceCode;
+
+    const tx: TransactionHeaderRow = {
+      ...insertedTx,
+      invoice_code: invoiceCode,
+    };
 
     // 4. Simpan detail item, kurangi stok produk & batch aktif (FEFO), catat mutasi
     for (const item of normalizedItems) {
-      const product = productMap.get(item.product_id);
+      const product = productMap.get(item.product_id)!;
       const unitPrice = Number(product.sell_price);
       const subtotal = unitPrice * item.quantity;
       const recordedStock = Number(product.stock);
@@ -180,7 +253,10 @@ export async function createTransaction(req, res, next) {
 
       // Kurangi remaining_qty dari batch aktif terdekat EXP-nya (jika ada)
       let qtyToDeductFromBatches = item.quantity;
-      const { rows: activeBatches } = await client.query(
+      const { rows: activeBatches } = await client.query<{
+        id: number;
+        remaining_qty: string | number;
+      }>(
         `SELECT id, remaining_qty
          FROM product_batches
          WHERE product_id = $1 AND status = 'active' AND remaining_qty > 0
@@ -194,7 +270,7 @@ export async function createTransaction(req, res, next) {
         const batchRem = Number(batch.remaining_qty);
         const deduct = Math.min(batchRem, qtyToDeductFromBatches);
         const nextRem = batchRem - deduct;
-        const nextStatus = nextRem === 0 ? 'depleted' : 'active';
+        const nextStatus: BatchStatus = nextRem === 0 ? 'depleted' : 'active';
 
         await client.query(
           'UPDATE product_batches SET remaining_qty = $1, status = $2 WHERE id = $3',
@@ -224,8 +300,9 @@ export async function createTransaction(req, res, next) {
     await client.query('ROLLBACK');
 
     // Jika terjadi race condition pada idempotency_key yang sama persis
-    if (err.code === '23505') {
-      const { rows: existingTx } = await query(
+    const pgError = err as { code?: string };
+    if (pgError.code === '23505') {
+      const { rows: existingTx } = await query<TransactionHeaderRow>(
         `SELECT id, invoice_code, total_amount, has_stock_correction, created_at
          FROM transactions
          WHERE idempotency_key = $1
@@ -248,11 +325,16 @@ export async function createTransaction(req, res, next) {
   }
 }
 
-export async function getTransactions(req, res, next) {
+export async function getTransactions(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { date_from, date_to } = req.query;
-    const conditions = [];
-    const params = [];
+    const { date_from, date_to } =
+      req.query as unknown as TransactionListQuery;
+    const conditions: string[] = [];
+    const params: unknown[] = [];
 
     if (date_from) {
       params.push(date_from);
@@ -271,7 +353,7 @@ export async function getTransactions(req, res, next) {
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const { rows } = await query(
+    const { rows } = await query<TransactionSummaryRow>(
       `SELECT
          t.id,
          t.invoice_code,
@@ -309,11 +391,15 @@ export async function getTransactions(req, res, next) {
   }
 }
 
-export async function getTransactionById(req, res, next) {
+export async function getTransactionById(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
     const { id } = req.params;
 
-    const { rows } = await query(
+    const { rows } = await query<TransactionHeaderRow>(
       `SELECT id, invoice_code, total_amount, has_stock_correction, created_at
        FROM transactions
        WHERE id = $1

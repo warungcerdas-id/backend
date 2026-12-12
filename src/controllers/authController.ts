@@ -1,12 +1,19 @@
+import type { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query } from '../config/db.js';
+import type { UserRow } from '../types/index.js';
 
-export async function login(req, res, next) {
+interface LoginBody {
+  username: string;
+  password: string;
+}
+
+export async function login(req: Request, res: Response, next: NextFunction) {
   try {
-    const { username, password } = req.body;
+    const { username, password } = req.body as LoginBody;
 
-    const { rows } = await query(
+    const { rows } = await query<UserRow>(
       'SELECT id, name, username, password_hash FROM users WHERE username = $1 LIMIT 1',
       [username]
     );
@@ -29,9 +36,14 @@ export async function login(req, res, next) {
       });
     }
 
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      throw new Error('JWT_SECRET belum dikonfigurasi pada server');
+    }
+
     const token = jwt.sign(
       { id: user.id, username: user.username },
-      process.env.JWT_SECRET,
+      jwtSecret,
       { expiresIn: '7d' }
     );
 
@@ -52,9 +64,17 @@ export async function login(req, res, next) {
   }
 }
 
-export async function getMe(req, res, next) {
+export async function getMe(req: Request, res: Response, next: NextFunction) {
   try {
-    const { rows } = await query(
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        error_code: 'UNAUTHORIZED',
+        message: 'Sesi pengguna tidak ditemukan',
+      });
+    }
+
+    const { rows } = await query<Omit<UserRow, 'password_hash'>>(
       'SELECT id, name, username FROM users WHERE id = $1 LIMIT 1',
       [req.user.id]
     );

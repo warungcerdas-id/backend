@@ -13,7 +13,9 @@ export const PRODUCT_CATEGORIES = [
   'Kebutuhan Bayi & Kesehatan',
   'Rokok & Korek Api',
   'Gas, Galon & Perlengkapan Umum',
-];
+] as const;
+
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
 
 export const PRODUCT_UNITS = [
   'pcs',
@@ -29,7 +31,9 @@ export const PRODUCT_UNITS = [
   'liter',
   'tabung',
   'galon',
-];
+] as const;
+
+export type ProductUnit = (typeof PRODUCT_UNITS)[number];
 
 export const MUTATION_TYPES = [
   'IN',
@@ -37,4 +41,6 @@ export const MUTATION_TYPES = [
   'CORRECTION',
   'SEPARATE',
   'RETURN',
-];
+] as const;
+
+export type MutationType = (typeof MUTATION_TYPES)[number];

@@ -1,5 +1,13 @@
-export function validate(schema, source = 'body') {
-  return (req, res, next) => {
+import type { Request, Response, NextFunction } from 'express';
+import type { ObjectSchema } from 'joi';
+
+type ValidationSource = 'body' | 'query' | 'params';
+
+export function validate(
+  schema: ObjectSchema,
+  source: ValidationSource = 'body'
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
     const { error, value } = schema.validate(req[source], {
       abortEarly: false,
       stripUnknown: true,

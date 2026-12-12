@@ -19,7 +19,8 @@ Layanan backend REST API untuk aplikasi kasir (*Point of Sale*) dan manajemen st
 
 ## Tech Stack
 
-- **Runtime & Framework:** Node.js, Express.js
+- **Language & Runtime:** TypeScript, Node.js
+- **Framework:** Express.js
 - **Database:** PostgreSQL (`pg` connection pool, hosted on Neon)
 - **Validation & Security:** Joi, JSON Web Token (`jsonwebtoken`), `bcryptjs`, CORS
 - **API Documentation:** OpenAPI 3.1, Scalar API Reference
@@ -37,16 +38,18 @@ backend/
 │   └── openapi.json        # Spesifikasi OpenAPI 3.1 untuk Scalar UI
 ├── src/
 │   ├── config/
-│   │   ├── constants.js    # Enum 14 kategori, 13 satuan, dan tipe mutasi stok
-│   │   └── db.js           # Konfigurasi PostgreSQL connection pool
+│   │   ├── constants.ts    # Enum 14 kategori, 13 satuan, dan tipe mutasi stok
+│   │   └── db.ts           # Konfigurasi PostgreSQL connection pool
 │   ├── controllers/        # Handler bisnis (auth, products, batches, transactions, recap)
 │   ├── middlewares/        # Autentikasi JWT, validasi skema Joi, dan timeout/error handler
 │   ├── routes/             # Definisi rute API /api/v1
+│   ├── types/              # Deklarasi tipe TypeScript & augmentasi Express Request
 │   ├── utils/              # Kalkulasi selisih hari dan status kedaluwarsa (EXP)
-│   └── index.js            # Entry point server Express & dokumentasi Scalar
+│   └── index.ts            # Entry point server Express & dokumentasi Scalar
 ├── .env.example
 ├── .gitignore
 ├── package.json
+├── tsconfig.json
 └── README.md
 ```
 
@@ -75,10 +78,12 @@ backend/
 
 4. **Jalankan server:**
    ```bash
-   # Mode pengembangan
+   # Mode pengembangan (watch mode)
    pnpm dev
 
-   # Mode produksi
+   # Pengecekan tipe & build produksi
+   pnpm typecheck
+   pnpm build
    pnpm start
    ```
    Dokumentasi interaktif lokal dapat diakses di `http://localhost:5000/docs`.

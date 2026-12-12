@@ -1,14 +1,71 @@
+import type { Request, Response, NextFunction } from 'express';
 import { pool, query } from '../config/db.js';
 import { calculateExpInfo } from '../utils/expHelper.js';
+import type { BatchStatus, ExpStatus } from '../types/index.js';
 
-export async function createBatch(req, res, next) {
+interface CreateBatchBody {
+  product_id: number;
+  quantity: number;
+  buy_price: number;
+  expired_date: string | null;
+}
+
+interface CreatedBatchRow {
+  id: number;
+  product_id: number;
+  quantity_in: string | number;
+  remaining_qty: string | number;
+  buy_price: string | number;
+  expired_date: string | null;
+  status: BatchStatus;
+}
+
+interface BatchListQuery {
+  exp_status?: ExpStatus;
+  exp_days?: number;
+  product_id?: number;
+}
+
+interface BatchListRow {
+  id: number;
+  product_id: number;
+  product_name: string;
+  unit: string;
+  remaining_qty: string | number;
+  expired_date: string | null;
+  status: BatchStatus;
+}
+
+interface DisposeBatchBody {
+  action: 'SEPARATE' | 'RETURN';
+  quantity: number;
+  notes?: string | null;
+}
+
+interface LockedBatchRow {
+  id: number;
+  product_id: number;
+  remaining_qty: string | number;
+  status: BatchStatus;
+  product_stock: string | number;
+}
+
+export async function createBatch(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   const client = await pool.connect();
   try {
-    const { product_id, quantity, buy_price, expired_date } = req.body;
+    const { product_id, quantity, buy_price, expired_date } =
+      req.body as CreateBatchBody;
 
     await client.query('BEGIN');
 
-    const { rows: productRows } = await client.query(
+    const { rows: productRows } = await client.query<{
+      id: number;
+      stock: string | number;
+    }>(
       'SELECT id, stock FROM products WHERE id = $1 AND is_active = TRUE FOR UPDATE',
       [product_id]
     );
@@ -23,7 +80,7 @@ export async function createBatch(req, res, next) {
       });
     }
 
-    const { rows: batchRows } = await client.query(
+    const { rows: batchRows } = await client.query<CreatedBatchRow>(
       `INSERT INTO product_batches (product_id, quantity_in, remaining_qty, buy_price, expired_date)
        VALUES ($1, $2, $2, $3, $4)
        RETURNING
@@ -82,23 +139,31 @@ export async function createBatch(req, res, next) {
   }
 }
 
-export async function getBatches(req, res, next) {
+export async function getBatches(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const { exp_status, exp_days = 30, product_id } = req.query;
+    const {
+      exp_status,
+      exp_days = 30,
+      product_id,
+    } = req.query as unknown as BatchListQuery;
 
     const conditions = [
       "b.status = 'active'",
       'b.remaining_qty > 0',
       'p.is_active = TRUE',
     ];
-    const params = [];
+    const params: unknown[] = [];
 
     if (product_id) {
       params.push(product_id);
       conditions.push(`b.product_id = $${params.length}`);
     }
 
-    const { rows } = await query(
+    const { rows } = await query<BatchListRow>(
       `SELECT
          b.id,
          b.product_id,
@@ -147,15 +212,19 @@ export async function getBatches(req, res, next) {
   }
 }
 
-export async function disposeBatch(req, res, next) {
+export async function disposeBatch(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
   const client = await pool.connect();
   try {
     const { id } = req.params;
-    const { action, quantity, notes } = req.body;
+    const { action, quantity, notes } = req.body as DisposeBatchBody;
 
     await client.query('BEGIN');
 
-    const { rows } = await client.query(
+    const { rows } = await client.query<LockedBatchRow>(
       `SELECT
          b.id,
          b.product_id,
@@ -190,7 +259,8 @@ export async function disposeBatch(req, res, next) {
     }
 
     const newRemaining = currentRemaining - Number(quantity);
-    const newBatchStatus = newRemaining === 0 ? 'disposed' : 'active';
+    const newBatchStatus: BatchStatus =
+      newRemaining === 0 ? 'disposed' : 'active';
 
     await client.query(
       'UPDATE product_batches SET remaining_qty = $1, status = $2 WHERE id = $3',

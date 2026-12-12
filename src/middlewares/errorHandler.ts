@@ -1,5 +1,8 @@
+import type { Request, Response, NextFunction } from 'express';
+import type { AppError } from '../types/index.js';
+
 export function requestTimeout(timeoutMs = 14000) {
-  return (req, res, next) => {
+  return (_req: Request, res: Response, next: NextFunction) => {
     const timer = setTimeout(() => {
       if (!res.headersSent) {
         res.status(504).json({
@@ -18,7 +21,7 @@ export function requestTimeout(timeoutMs = 14000) {
   };
 }
 
-export function notFoundHandler(req, res) {
+export function notFoundHandler(req: Request, res: Response) {
   res.status(404).json({
     success: false,
     error_code: 'NOT_FOUND',
@@ -26,7 +29,12 @@ export function notFoundHandler(req, res) {
   });
 }
 
-export function errorHandler(err, req, res, _next) {
+export function errorHandler(
+  err: AppError,
+  _req: Request,
+  res: Response,
+  _next: NextFunction
+) {
   if (res.headersSent) return;
 
   const isTimeoutError =

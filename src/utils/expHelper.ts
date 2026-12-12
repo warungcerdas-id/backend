@@ -1,4 +1,9 @@
-export function calculateExpInfo(expiredDateStr, expDays = 30) {
+import type { ExpInfo, ExpStatus } from '../types/index.js';
+
+export function calculateExpInfo(
+  expiredDateStr: string | null | undefined,
+  expDays = 30
+): ExpInfo {
   if (!expiredDateStr) {
     return {
       days_until_exp: null,
@@ -14,7 +19,7 @@ export function calculateExpInfo(expiredDateStr, expDays = 30) {
   const expUtc = Date.parse(`${expiredDateStr}T00:00:00Z`);
   const daysUntilExp = Math.round((expUtc - todayUtc) / 86400000);
 
-  let expStatus = 'safe';
+  let expStatus: ExpStatus = 'safe';
   if (daysUntilExp < 0) {
     expStatus = 'expired';
   } else if (daysUntilExp <= expDays) {

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+    import { Router } from 'express';
 import Joi from 'joi';
 import { login, getMe } from '../controllers/authController.js';
 import { authenticate } from '../middlewares/auth.js';
