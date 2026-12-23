@@ -79,3 +79,9 @@ CREATE INDEX IF NOT EXISTS idx_batches_product ON product_batches(product_id);
 CREATE INDEX IF NOT EXISTS idx_batches_exp ON product_batches(expired_date);
 CREATE INDEX IF NOT EXISTS idx_transactions_created ON transactions(created_at);
 CREATE INDEX IF NOT EXISTS idx_mutations_product ON stock_mutations(product_id);
+CREATE INDEX IF NOT EXISTS idx_tx_items_tx_id ON transaction_items(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_tx_items_product_id ON transaction_items(product_id);
+CREATE INDEX IF NOT EXISTS idx_mutations_created ON stock_mutations(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_batches_fefo
+  ON product_batches(product_id, expired_date ASC NULLS LAST, id ASC)
+  WHERE status = 'active' AND remaining_qty > 0;
