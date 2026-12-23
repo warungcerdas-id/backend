@@ -32,6 +32,7 @@ interface TopProductRow {
 interface MutationRow {
   id: number;
   product_id: number;
+  batch_id: number | null;
   product_name: string;
   unit: string;
   type: MutationType;
@@ -233,6 +234,7 @@ export async function getRecapMutations(
       `SELECT
          sm.id,
          sm.product_id,
+         sm.batch_id,
          p.name AS product_name,
          p.unit,
          sm.type,
@@ -250,6 +252,7 @@ export async function getRecapMutations(
     const data = rows.map((row) => ({
       id: row.id,
       product_id: row.product_id,
+      batch_id: row.batch_id,
       product_name: row.product_name,
       unit: row.unit,
       type: row.type,
