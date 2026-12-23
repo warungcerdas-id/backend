@@ -73,7 +73,7 @@ backend/
 
 3. **Inisialisasi database & data awal:**
    ```bash
-   node db/seed.js
+   pnpm exec tsx db/seed.js
    ```
 
 4. **Jalankan server:**
