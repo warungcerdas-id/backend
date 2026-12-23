@@ -322,7 +322,7 @@
       "post": {
         "tags": ["Transactions"],
         "summary": "Simpan Transaksi Kasir (Idempotent)",
-        "description": "Menyimpan penjualan kasir. Jika `quantity` melebihi stok tercatat dan `allow_negative_stock` bernilai `false`, mengembalikan `409 Conflict` untuk dialog konfirmasi di Frontend.",
+        "description": "Menyimpan penjualan kasir dan mengurangi batch aktif secara otomatis (FEFO). Jika `quantity` melebihi stok tercatat dan `allow_negative_stock` bernilai `false`, mengembalikan `409 INSUFFICIENT_STOCK`. Jika `idempotency_key` dipakai ulang dengan isi keranjang berbeda, mengembalikan `409 IDEMPOTENCY_CONFLICT`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -352,7 +352,7 @@
         "responses": {
           "201": { "description": "Transaksi baru berhasil disimpan" },
           "200": { "description": "Transaksi sudah tercatat sebelumnya (idempotent replay)" },
-          "409": { "description": "Stok tercatat tidak mencukupi (INSUFFICIENT_STOCK)" }
+          "409": { "description": "Stok tercatat tidak mencukupi (INSUFFICIENT_STOCK) atau idempotency_key dipakai dengan isi keranjang berbeda (IDEMPOTENCY_CONFLICT)" }
         }
       },
       "get": {
@@ -398,6 +398,7 @@
       "get": {
         "tags": ["Recap"],
         "summary": "Log Audit Mutasi Stok",
+        "description": "Menampilkan riwayat mutasi stok beserta `batch_id` untuk penelusuran pengurangan batch FEFO, barang masuk, maupun pisah/retur.",
         "parameters": [
           { "name": "product_id", "in": "query", "schema": { "type": "integer" } },
           { "name": "type", "in": "query", "schema": { "$ref": "#/components/schemas/MutationType" } },
@@ -413,6 +414,7 @@
       "get": {
         "tags": ["Recap"],
         "summary": "Ekspor Dataset (JSON / CSV) untuk Analisis DS",
+        "description": "Mengekspor data transaksi (menyertakan `transaction_id` sebagai alias `t.id`), produk, batch, atau mutasi stok dalam format JSON atau CSV.",
         "parameters": [
           {
             "name": "dataset",

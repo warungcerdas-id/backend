@@ -50,6 +50,7 @@ Karena layanan backend di-deploy pada infrastruktur gratis Render yang mengalami
        "retry_after_minutes": 15
      }
      ```
+   - **Middleware Timeout Global Express:** Maksimal `14000ms` (14 detik) per request agar respons `504` tetap dikirim sebelum timeout client `15s`.
    - **Pemanggilan Layanan AI (`POST /predict`):** Maksimal `5000ms` (5 detik). Jika layanan AI *timeout* atau sedang *cold start*, Backend **tidak boleh gagal (`500`)**, melainkan langsung mengembalikan `200 OK` dengan `"fallback": true` agar pemilik warung tetap bisa mengisi kategori dan satuan secara manual.
 
 ---
@@ -372,8 +373,9 @@ Mencatat barang yang dipisahkan dari rak (`SEPARATE`) atau diretur ke sales (`RE
 
 ### `POST /transactions`
 Menyimpan transaksi penjualan dan otomatis mengurangi `products.stock`.
-- **`idempotency_key`:** UUID unik yang dibuat Frontend per keranjang untuk mencegah transaksi ganda jika tombol Simpan tertekan dua kali atau terjadi *timeout* saat *cold start*. Jika key yang sama dikirim ulang, Backend mengembalikan respons transaksi yang sudah tersimpan (`200`).
+- **`idempotency_key`:** UUID unik yang dibuat Frontend per keranjang untuk mencegah transaksi ganda jika tombol Simpan tertekan dua kali atau terjadi *timeout* saat *cold start*. Jika key yang sama dikirim ulang dengan isi `items` yang sama (setelah normalisasi/merge `product_id`), Backend mengembalikan respons transaksi yang sudah tersimpan (`200`). Jika `items` berbeda, Backend menolak dengan `409 IDEMPOTENCY_CONFLICT`.
 - **`allow_negative_stock`:** Default `false`. Jika ada item yang jumlah belinya melebihi `stock` tercatat, Backend mengembalikan `409 Conflict` agar Frontend menampilkan dialog konfirmasi *"Stok tercatat kurang, lanjutkan sebagai koreksi?"*. Jika pemilik memilih lanjut, Frontend mengirim ulang payload yang sama dengan `"allow_negative_stock": true`.
+- **FEFO & Format Invoice:** Pengurangan `product_batches` aktif dilakukan otomatis dengan urutan FEFO (`expired_date ASC NULLS LAST, id ASC`). Setiap pengurangan batch dicatat sebagai mutasi `SALE` dengan `batch_id`, dan jika stok kurang hanya selisih minusnya yang dicatat sebagai `CORRECTION` (`batch_id: null`). Format `invoice_code` (`TRX-YYYYMMDD-<id>`) menggunakan `id` urutan global auto-increment (tidak reset per hari).
 - **Request Body:**
 ```json
 {
@@ -433,6 +435,14 @@ Menyimpan transaksi penjualan dan otomatis mengurangi `products.stock`.
       }
     ]
   }
+}
+```
+- **Response `409` (`idempotency_key` Dipakai Ulang dengan Keranjang Berbeda):**
+```json
+{
+  "success": false,
+  "error_code": "IDEMPOTENCY_CONFLICT",
+  "message": "idempotency_key sudah digunakan untuk transaksi dengan isi keranjang yang berbeda"
 }
 ```
 
@@ -509,6 +519,7 @@ Log audit pergerakan stok agar saldo dapat ditelusuri ke setiap transaksi, baran
     {
       "id": 45,
       "product_id": 1,
+      "batch_id": 14,
       "product_name": "Telur Ayam Negeri",
       "unit": "kg",
       "type": "SALE",
@@ -526,6 +537,7 @@ Ekspor data transaksi atau stok dalam format JSON terstruktur (atau CSV via `?fo
 - **Query Params (opsional):**
   - `dataset`: `transactions` | `products` | `batches` | `mutations` (default `transactions`)
   - `format`: `json` | `csv` (default `json`)
+  - Kolom `dataset=transactions`: `transaction_id` (alias `t.id`), `invoice_code`, `created_at`, `has_stock_correction`, `product_id`, `product_name`, `unit`, `quantity`, `unit_price`, `subtotal`.
 
 ---
 
